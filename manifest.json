@@ -1,0 +1,13 @@
+{
+  "name": "Shoulder",
+  "short_name": "Shoulder",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#1A2025",
+  "theme_color": "#1A2025",
+  "icons": [
+    { "src": "icon-180.png", "sizes": "180x180", "type": "image/png" },
+    { "src": "icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" }
+  ]
+}
