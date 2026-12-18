@@ -1,5 +1,5 @@
 // Offline cache. release.mjs bumps VERSION and checks FILES.
-const VERSION = 'shoulder-v1';
+const VERSION = 'shoulder-v2';
 const FILES = ['./', 'index.html', 'styles.css', 'manifest.json', 'icon-180.png', 'icon-512.png',
   'app.js', 'body.js', 'care.js', 'content.js', 'figure.js', 'logic.js', 'plan.js', 'player.js', 'poses.js',
   'progress.js', 'props.js', 'sound.js', 'start.js', 'store.js', 'today.js', 'ui.js',

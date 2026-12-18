@@ -92,6 +92,12 @@ strong { font-weight: 500; font-size: 18px; display: block; }
 
 /* Full-screen dark screens: first run, check-in, player, finish */
 .full { position: fixed; inset: 0; max-width: 430px; margin: 0 auto; display: flex; flex-direction: column; background: var(--stage); color: var(--on-dark); padding-bottom: max(var(--s4), var(--safe-bottom)); }
+/* iPhone Home Screen apps can size the page short by the status bar height, leaving a strip at the bottom.
+   The taller page corrects it, and the dark background hides the strip if it still happens. */
+@media (display-mode: standalone) { html { min-height: calc(100% + var(--safe-top)); } }
+html:has(.full) { background: var(--stage); }
+/* The stage runs up behind the clock, so the status bar strip would show as a seam. */
+body:has(.full)::before { display: none; }
 .full .stage { flex: 1; min-height: 0; }
 .full-top { position: absolute; z-index: 2; inset: calc(var(--safe-top) + var(--s2)) var(--s2) auto; display: flex; align-items: center; gap: var(--s2); }
 .full-top > :nth-child(2) { flex: 1; }
