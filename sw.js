@@ -1,5 +1,5 @@
 // Offline cache. release.mjs bumps VERSION and checks FILES.
-const VERSION = 'shoulder-v3';
+const VERSION = 'shoulder-v4';
 const FILES = ['./', 'index.html', 'styles.css', 'manifest.json', 'icon-180.png', 'icon-512.png',
   'app.js', 'body.bin', 'body.js', 'care.js', 'content.js', 'figure.js', 'logic.js', 'plan.js', 'player.js', 'poses.js',
   'progress.js', 'props.js', 'sound.js', 'start.js', 'store.js', 'today.js', 'ui.js',
@@ -10,9 +10,15 @@ self.addEventListener('install', (e) => {
   self.skipWaiting();
 });
 self.addEventListener('activate', (e) => {
-  // Only clear this app's old caches: every GitHub Pages app on this account shares one origin.
-  e.waitUntil(caches.keys().then((ks) => Promise.all(ks.filter((k) => k.startsWith('shoulder-') && k !== VERSION).map((k) => caches.delete(k)))));
-  self.clients.claim();
+  e.waitUntil((async () => {
+    // Only clear this app's old caches: every GitHub Pages app on this account shares one origin.
+    const old = (await caches.keys()).filter((k) => k.startsWith('shoulder-') && k !== VERSION);
+    await Promise.all(old.map((k) => caches.delete(k)));
+    await self.clients.claim();
+    // Versions 1 to 3 can stay on screen after an update, so reload them from here. A workout in progress is saved.
+    if (!old.some((k) => /^shoulder-v[123]$/.test(k))) return;
+    for (const c of await self.clients.matchAll({ type: 'window' })) if (c.url.startsWith(self.registration.scope)) c.navigate(c.url).catch(() => {});
+  })());
 });
 // Cache first, from this version only, so files from two versions never mix.
 // A new version arrives whole, through the install above.

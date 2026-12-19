@@ -78,6 +78,36 @@ function route() {
 document.addEventListener('visibilitychange', () => { if (!document.hidden && shownDay && shownDay !== dayOf()) route(); });
 onSaveError(() => toast('Couldn’t save. This phone’s storage may be full or blocked.'));
 
+// Opens on the newest version: the saved copy waits for an update instead of showing itself first.
+let booting = true, touched = false;
+addEventListener('pointerdown', () => { touched = true; }, { once: true });
+const wait = (ms) => new Promise((done) => setTimeout(done, ms));
+async function newest() {
+  const sw = navigator.serviceWorker;
+  let had = !!sw.controller;
+  sw.addEventListener('controllerchange', () => {
+    // The very first install also lands here, and then there is nothing new to load.
+    if (!had) { had = true; return; }
+    if (updated) return;
+    updated = true;
+    // Never pulls the page from under a workout or half-answered questions. home() reloads later instead.
+    if (booting || (!state.active && (shownDay || !touched))) location.reload();
+  });
+  const check = sw.register('sw.js', { updateViaCache: 'none' }).then(async (reg) => {
+    document.addEventListener('visibilitychange', () => { if (!document.hidden) reg.update().catch(() => {}); });
+    await reg.update();
+    return reg;
+  }).catch(() => null);
+  if (!had || !navigator.onLine) return;
+  const reg = await Promise.race([check, wait(2000)]);
+  const next = reg && (reg.installing || reg.waiting);
+  // The reload above ends this wait. A failed or slow download opens the saved copy.
+  if (next) await Promise.race([wait(12000), new Promise((done) => next.addEventListener('statechange', () => { if (next.state === 'redundant') done(); }))]);
+}
+if ('serviceWorker' in navigator && (!local || q.has('sw'))) await newest();
+booting = false;
+document.documentElement.classList.remove('boot');
+
 if (local && q.has('sheet')) {
   const { openSheet } = await import('./sheet.js');
   openSheet(app, q);
@@ -96,19 +126,4 @@ if (local && q.has('sheet')) {
     resume();
   } else route();
   if (local && q.has('tab')) go(q.get('tab'));
-}
-
-if ('serviceWorker' in navigator && (!local || q.has('sw'))) {
-  const sw = navigator.serviceWorker;
-  let had = !!sw.controller;
-  sw.addEventListener('controllerchange', () => {
-    // The very first install also lands here, and then there is nothing new to load.
-    if (!had) { had = true; return; }
-    if (updated) return;
-    updated = true;
-    if (shownDay && !state.active) location.reload();
-  });
-  sw.register('sw.js', { updateViaCache: 'none' }).then((reg) => {
-    document.addEventListener('visibilitychange', () => { if (!document.hidden) reg.update().catch(() => {}); });
-  }).catch(() => {});
 }

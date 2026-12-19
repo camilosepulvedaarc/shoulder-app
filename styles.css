@@ -95,7 +95,7 @@ strong { font-weight: 500; font-size: 18px; display: block; }
 /* iPhone Home Screen apps can size the page short by the status bar height, leaving a strip at the bottom.
    The taller page corrects it, and the dark background hides the strip if it still happens. */
 @media (display-mode: standalone) { html { min-height: calc(100% + var(--safe-top)); } }
-html:has(.full) { background: var(--stage); }
+html:has(.full), html.boot { background: var(--stage); }
 /* The stage runs up behind the clock, so the status bar strip would show as a seam. */
 body:has(.full)::before { display: none; }
 .full .stage { flex: 1; min-height: 0; }
