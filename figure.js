@@ -4,24 +4,22 @@ import { EX } from './content.js';
 import { repPosition, repSeconds } from './logic.js';
 import { POSES, IDLE } from './poses.js';
 import { HELD, showArrow, dial } from './props.js';
-import { buildBody, tint, SIZE } from './body.js';
+import { buildBody, aimed, tint, SIZE } from './body.js';
 
-const { UPPER, FORE, THIGH, SHIN, SHOULDER, HIP, WAIST, GRIP } = SIZE;
+const { UPPER, FORE, THIGH, SHIN, SHOULDER, HIP, GRIP } = SIZE;
 const RAD = Math.PI / 180;
 const UP = new T.Vector3(0, 1, 0);
 const v3 = (a) => new T.Vector3(a[0], a[1], a[2]);
-const { clamp, smoothstep } = T.MathUtils;
+const { clamp, smoothstep, lerp: mix } = T.MathUtils;
+const AHEAD = new T.Vector3(0, 0, 1);
+const between = (a, b) => new T.Quaternion().setFromUnitVectors(a.clone().normalize(), b.clone().normalize());
 
 /* ---------- solver ---------- */
 
-const mtx = new T.Matrix4();
 // Point a part's -y along dir, with its +z toward front. Returns the hinge (x) axis.
 function orient(obj, dir, front) {
-  const y = dir.clone().normalize().negate();
-  const z = front.clone().addScaledVector(y, -front.dot(y)).normalize();
-  const x = y.clone().cross(z);
-  obj.quaternion.setFromRotationMatrix(mtx.makeBasis(x, y, z));
-  return x;
+  aimed(dir, front, obj.quaternion);
+  return new T.Vector3(1, 0, 0).applyQuaternion(obj.quaternion);
 }
 
 // Elbow or knee position for a limb that must reach `to`.
@@ -65,25 +63,38 @@ function applyPose(B, pose) {
   turn(B.chest, pose.spine);
   turn(B.neck, pose.head.map((x) => x * 0.45));
   turn(B.head, pose.head.map((x) => x * 0.55));
-  B.torso.updateMatrixWorld(true);
+  B.pelvis.updateMatrixWorld(true);
   const J = {}, facing = B.chest.getWorldQuaternion(new T.Quaternion());
   const down = new T.Vector3(0, -1, 0).applyQuaternion(facing);
   const front = new T.Vector3(0, 0, 1).applyQuaternion(facing);
 
   for (const key of ['armL', 'armR']) {
     const part = B[key], spec = pose[key], sh = spec.shift || [0, 0, 0];
-    const at = (x, y, z) => B.chest.localToWorld(new T.Vector3((SHOULDER[0] + x) * part.s, SHOULDER[1] - WAIST + y, SHOULDER[2] + z));
-    const anchor = at(0, 0, 0);
-    // First pass finds how high the arm is, because the whole shoulder rides up as the arm rises.
-    let r = limb(part, at(...sh), spec, UPPER, FORE, anchor);
-    const lift = smoothstep(Math.acos(clamp(r.d1.dot(down), -1, 1)) / RAD, 50, 170);
-    r = limb(part, at(sh[0] - 0.022 * lift, sh[1] + 0.045 * lift, sh[2]), spec, UPPER, FORE, anchor);
+    // The collarbone swings up as the arm rises, and carries the shoulder with it. shift adds to that.
+    const line = new T.Vector3();
+    const shoulder = (deg) => {
+      const reach = part.clavLine.length();
+      line.copy(part.clavLine).applyAxisAngle(AHEAD, deg * RAD * part.s).add(new T.Vector3(sh[0] * part.s, sh[1], sh[2])).setLength(reach);
+      return B.chest.localToWorld(line.clone().add(part.clavAt));
+    };
+    const anchor = B.chest.localToWorld(new T.Vector3(SHOULDER[0] * part.s, SHOULDER[1], SHOULDER[2]));
+    let r = limb(part, shoulder(0), spec, UPPER, FORE, anchor);
+    const raised = Math.acos(clamp(r.d1.dot(down), -1, 1)) / RAD;
+    r = limb(part, shoulder(mix(-6, 30, smoothstep(raised, 20, 170))), spec, UPPER, FORE, anchor);
+    B.raised.value.setComponent(part.s > 0 ? 0 : 1, smoothstep(raised, 70, 150));
+    part.clav.position.copy(part.clavAt);
+    B.chest.localToWorld(part.clav.position);
+    part.clav.quaternion.copy(facing).multiply(between(part.clavLine, line)).multiply(part.clavTurn);
+    // The arm's spin is spread out: half of it at the shoulder, the rest building up toward the elbow.
+    part.swing.position.copy(r.from);
+    part.swing.quaternion.copy(facing).multiply(between(part.restUpper, r.d1.clone().applyQuaternion(facing.clone().invert()))).multiply(part.restTurn).slerp(part.upper.quaternion, 0.5);
     const dir = spec.dir ? v3(spec.dir).normalize() : r.d2;
     part.hand.position.copy(r.end);
     orient(part.hand, dir, v3(spec.thumb));
-    part.open.visible = !spec.grip;
-    part.fist.visible = !!spec.grip;
-    part.knuckle.rotation.z = -(spec.curl || 0) * RAD * part.s;
+    // The wrist end of the forearm rolls with the hand.
+    part.turn.position.copy(r.mid);
+    orient(part.turn, r.d2, AHEAD.clone().applyQuaternion(part.hand.quaternion));
+    B.poseHand(part, !!spec.grip, spec.curl || 0);
     r.tip = r.end.clone().addScaledVector(dir, spec.grip ? 0.1 : 0.18);
     J[key] = r;
   }
@@ -105,13 +116,16 @@ function applyPose(B, pose) {
   for (const [x, y, z] of [[0, 0.22, 0], [0, 0.1, 0.1], [0, 0.1, -0.1]]) J.points.push(B.head.localToWorld(new T.Vector3(x, y, z)));
   J.points.push(B.pelvis.localToWorld(new T.Vector3(0, 0, -0.1)));
   // The sore spot: front of the shoulder, just below the joint.
-  tint.uPainAt.value.copy(J.armL.from).addScaledVector(J.armL.d1, 0.045).addScaledVector(front, 0.045);
+  tint.uPainAt.value.copy(J.armL.from).addScaledVector(J.armL.d1, 0.03).addScaledVector(front, 0.065);
+  B.update();
   return J;
 }
 
 /* ---------- stage ---------- */
 
 let S = null, failed = false;
+// Stands in for a thumbnail until the body is loaded.
+const BLANK = 'data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7';
 
 function shadowBlob() {
   const c = document.createElement('canvas');
@@ -128,24 +142,46 @@ function shadowBlob() {
   return m;
 }
 
+// Resolves once the body is loaded or has failed.
+let loaded;
+export const ready = new Promise((done) => { loaded = done; });
+
+function arrive(ok) {
+  loaded();
+  if (ok) {
+    S.fit = null;
+    settle();
+    resize();
+    for (const img of document.querySelectorAll(`img[src="${BLANK}"]`)) img.src = renderThumb(img.dataset.thumb);
+    return;
+  }
+  noFigure();
+  S.renderer.domElement.remove();
+  document.querySelectorAll('img[data-thumb]').forEach((img) => img.remove());
+}
+
+function noFigure() {
+  failed = true;
+  document.documentElement.classList.add('no-figure');
+}
+
 function init() {
-  if (S || failed) return !!S;
+  if (S || failed) return !failed;
   let renderer;
   try {
     renderer = new T.WebGLRenderer({ antialias: true, alpha: true });
   } catch {
-    failed = true;
-    document.documentElement.classList.add('no-figure');
+    noFigure();
     return false;
   }
-  renderer.toneMapping = T.ACESFilmicToneMapping;
-  renderer.toneMappingExposure = 1.12;
+  renderer.toneMapping = T.NeutralToneMapping;
+  renderer.toneMappingExposure = 0.95;
   renderer.shadowMap.enabled = true;
   renderer.shadowMap.type = T.PCFShadowMap;
   renderer.setClearColor(0x000000, 0);
 
   const scene = new T.Scene(), camera = new T.PerspectiveCamera(24, 1, 0.1, 30), rig = new T.Group();
-  const key = new T.DirectionalLight(0xfff6ec, 3.1), fill = new T.DirectionalLight(0xcfe0ee, 0.55), rim = new T.DirectionalLight(0xdcecff, 2.6);
+  const key = new T.DirectionalLight(0xfff6ec, 3.1), fill = new T.DirectionalLight(0xcfe0ee, 0.8), rim = new T.DirectionalLight(0xdcecff, 2.6);
   key.position.set(-1.6, 3.6, 2.4);
   fill.position.set(2.6, 1.2, 2.2);
   rim.position.set(1.4, 2.4, -3);
@@ -159,10 +195,10 @@ function init() {
 
   const floor = new T.Mesh(new T.PlaneGeometry(12, 12).rotateX(-Math.PI / 2), new T.ShadowMaterial({ opacity: 0.42, color: 0x05080a }));
   floor.receiveShadow = true;
-  const blobs = [shadowBlob(), shadowBlob()], props = new T.Group(), held = new T.Group(), B = buildBody();
-  const arc = dial([0.2, 1.4, -0.005], 0.77);
+  const blobs = [shadowBlob(), shadowBlob()], props = new T.Group(), held = new T.Group(), B = buildBody(arrive);
+  const arc = dial([0.2, 1.42, -0.036], 0.75);
   arc.visible = false;
-  scene.add(rig, new T.HemisphereLight(0xdfe9f0, 0x38434a, 1.25), floor, ...blobs, props, held, arc, B.body);
+  scene.add(rig, new T.HemisphereLight(0xdfe9f0, 0x38434a, 1.6), floor, ...blobs, props, held, arc, B.body);
 
   S = {
     renderer, scene, camera, rig, blobs, props, held, arc, B,
@@ -229,7 +265,7 @@ function framing() {
     const J = setPose(0);
     if (S.view === 'bust') S.fit.push(J.armL.from, J.armR.from, J.armL.mid, J.armR.mid, ...J.points.slice(-4, -1));
     else add(J);
-    if (S.view === 'reach') for (const p of [[0.2, 2.17, 0], [0.2, 1.4, 0.78]]) S.fit.push(v3(p));
+    if (S.view === 'reach') for (const p of [[0.2, 2.17, 0], [0.2, 1.42, 0.73]]) S.fit.push(v3(p));
     S.reach = reach;
   } else for (const t of [0, 0.25, 0.5, 0.75, 1]) add(setPose(t));
   return S.fit;
@@ -295,6 +331,7 @@ function showArc() {
 }
 
 function draw(now) {
+  if (!S.B.ready) return;
   const dt = clamp((now - S.last) / 1000, 0, 0.1);
   S.last = now;
   const glide = (a, b, speed) => (Math.abs(b - a) < 0.01 ? b : a + (b - a) * (1 - Math.exp(-dt * speed)));
@@ -307,8 +344,7 @@ function draw(now) {
   framing();
   setPose(t);
   // Breathing keeps a still figure alive.
-  const breath = Math.sin(now / 1000 * 1.5);
-  S.B.chest.scale.set(1 + 0.004 * breath, 1, 1 + 0.012 * breath);
+  S.B.breath.value = 0.0025 * Math.sin(now / 1000 * 1.5);
   tint.uPain.value = S.pain / 10;
   showArrow(smoothstep(t, 0.55, 1) * (0.86 + 0.14 * Math.sin(now / 260)));
   showArc();
@@ -349,7 +385,7 @@ function settle() {
   [S.az, S.elev] = camera();
   S.drag = 0;
   S.snap = true;
-  S.renderer.domElement.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 260, easing: 'ease-out' });
+  if (S.B.ready) S.renderer.domElement.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 260, easing: 'ease-out' });
 }
 
 /* ---------- API ---------- */
@@ -424,6 +460,7 @@ export function reachAt(x, y) {
 // One still frame as a data URL. Leaves the live canvas as it was.
 export function snapshot(id, { t, w = 240, h = 240, view, pain = 0, reach = 0, bg = '#252C32' } = {}) {
   if (!init()) return null;
+  if (!S.B.ready) return BLANK;
   const was = { id: S.id, reach: S.reach, reachTo: S.reachTo, eye: S.eye, view: S.view };
   S.view = reach ? 'reach' : 'full';
   S.snap = true;
@@ -432,7 +469,6 @@ export function snapshot(id, { t, w = 240, h = 240, view, pain = 0, reach = 0, b
   dress(id);
   S.renderer.setPixelRatio(1);
   S.renderer.setSize(w, h, false);
-  S.B.chest.scale.set(1, 1, 1);
   framing();
   const at = t ?? S.ex.show ?? 0;
   setPose(at);
@@ -463,7 +499,11 @@ export function snapshot(id, { t, w = 240, h = 240, view, pain = 0, reach = 0, b
 
 const thumbs = new Map();
 export function renderThumb(id) {
-  if (!thumbs.has(id)) thumbs.set(id, snapshot(id));
+  if (!thumbs.has(id)) {
+    const shot = snapshot(id);
+    if (!S?.B.ready) return shot;
+    thumbs.set(id, shot);
+  }
   return thumbs.get(id);
 }
 
@@ -473,9 +513,11 @@ export function measure(id, t) {
   dress(id);
   const J = setPose(t), round = (n) => Math.round(n * 1000) / 1000;
   S.scene.updateMatrixWorld(true);
+  let low = Infinity;
+  for (let i = 0; i < S.B.data.vertices; i++) low = Math.min(low, S.B.vertex(i).y);
   return {
     leftX: round(S.B.pelvis.worldToLocal(J.armL.from.clone()).x),
-    low: round(new T.Box3().setFromObject(S.B.body, true).min.y),
+    low: round(low),
     miss: round(Math.max(J.armL.miss, J.armR.miss, J.legL.miss, J.legR.miss)),
     shoulder: J.armL.from.toArray().map(round), elbow: J.armL.mid.toArray().map(round), wrist: J.armL.end.toArray().map(round),
   };

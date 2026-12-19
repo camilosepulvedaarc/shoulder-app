@@ -1,327 +1,244 @@
-// The mannequin's shapes and material. Posing happens in figure.js.
+// The mannequin: loads body.bin (made by tools/export.py), skins it and colours it. Posing happens in figure.js.
 import * as T from './vendor/three.module.min.js';
 
-// Metres. The figure is about 1.78 tall, 7.5 heads.
+// Metres, measured from the model. The figure is 1.78 tall. The left side is +x, the front +z.
 export const SIZE = {
-  UPPER: 0.285, FORE: 0.25, THIGH: 0.425, SHIN: 0.42,
-  SHOULDER: [0.182, 0.482, -0.005], HIP: [0.088, 0, 0], WAIST: 0.17,
+  UPPER: 0.259, FORE: 0.264, THIGH: 0.414, SHIN: 0.393,
+  // The shoulder from where the chest bends, the hip from the middle of the hips.
+  SHOULDER: [0.192, 0.367, -0.018], HIP: [0.098, 0, 0],
+  // Height of the ankle above the floor, and of the wrist above a surface the palm lies on.
+  ANKLE: 0.098, PALM: 0.041,
   // Where a held handle sits in the hand: toward the palm, and down from the wrist.
-  GRIP: [0.012, -0.066],
-};
-const { UPPER, FORE, THIGH, SHIN, WAIST, HIP } = SIZE;
-
-// Rings along y, smoothed and closed with round ends, top first.
-// ring: [y, halfWidth, front, back, xOffset, zOffset, squareness]
-function outline(rings, { sub = 5, caps = [1, 1] } = {}) {
-  const full = rings.map((r) => [r[0], r[1], r[2], r[3], r[4] || 0, r[5] || 0, r[6] || 2]);
-  const last = full.length - 1;
-  const spline = (a, b, c, d, t) => 0.5 * (2 * b + (c - a) * t + (2 * a - 5 * b + 4 * c - d) * t * t + (3 * b - a - 3 * c + d) * t * t * t);
-  const out = [];
-  for (let i = 0; i < last; i++) {
-    const a = full[Math.max(0, i - 1)], b = full[i], c = full[i + 1], d = full[Math.min(last, i + 2)];
-    for (let k = 0; k < sub; k++) out.push(b.map((_, j) => spline(a[j], b[j], c[j], d[j], k / sub)));
-  }
-  out.push(full[last]);
-  // Rounded ends: shrink the end ring along a quarter circle.
-  const cap = (ring, dir, size) => {
-    const h = Math.min(ring[1], (ring[2] + ring[3]) / 2) * size;
-    return [1, 2, 3, 4, 5, 6, 7].map((k) => {
-      const a = k / 7 * Math.PI / 2, s = Math.max(0.002, Math.cos(a));
-      return [ring[0] + dir * h * Math.sin(a), ring[1] * s, ring[2] * s, ring[3] * s, ring[4], ring[5], ring[6]];
-    });
-  };
-  const dir = Math.sign(full[last][0] - full[0][0]);
-  const all = [...cap(full[0], -dir, caps[0]).reverse(), ...out, ...cap(full[last], dir, caps[1])];
-  return dir > 0 ? all.reverse() : all;
-}
-
-// Smooth solid through rings.
-function loft(rings, { seg = 36, ...opts } = {}) {
-  const all = outline(rings, opts), pos = [], idx = [];
-  // Triangles face outward because the rings run top to bottom.
-  for (const [y, w, f, b, ox, oz, e] of all) {
-    for (let i = 0; i < seg; i++) {
-      const a = i / seg * Math.PI * 2, c = Math.cos(a), s = Math.sin(a), n = 2 / e;
-      pos.push(ox + w * Math.sign(c) * Math.abs(c) ** n, y, oz + (s > 0 ? f : b) * Math.sign(s) * Math.abs(s) ** n);
-    }
-  }
-  for (let r = 0; r < all.length - 1; r++) {
-    for (let i = 0; i < seg; i++) {
-      const a = r * seg + i, b = r * seg + (i + 1) % seg;
-      idx.push(a, b, a + seg, b, b + seg, a + seg);
-    }
-  }
-  const g = new T.BufferGeometry();
-  g.setAttribute('position', new T.Float32BufferAttribute(pos, 3));
-  g.setIndex(idx);
-  g.computeVertexNormals();
-  return g;
-}
-
-const TORSO = [
-  [-0.17, 0.012, 0.012, 0.012],
-  [-0.13, 0.045, 0.035, 0.045],
-  [-0.085, 0.1, 0.064, 0.08],
-  [-0.035, 0.146, 0.082, 0.1],
-  [0.03, 0.163, 0.09, 0.103],
-  [0.1, 0.15, 0.09, 0.082],
-  [0.175, 0.13, 0.086, 0.07],
-  [0.26, 0.14, 0.098, 0.082],
-  [0.35, 0.162, 0.116, 0.1, 0, 0, 2.2],
-  [0.42, 0.178, 0.12, 0.106, 0, 0, 2.3],
-  [0.475, 0.182, 0.1, 0.1, 0, 0, 2.2],
-  [0.513, 0.164, 0.074, 0.088],
-  [0.541, 0.118, 0.058, 0.075],
-  [0.565, 0.078, 0.051, 0.066],
-  [0.592, 0.057, 0.049, 0.058],
-];
-
-const neckGeo = () => loft([
-  [0.1, 0.05, 0.045, 0.05, 0, 0.012],
-  [0.05, 0.051, 0.05, 0.052, 0, 0.008],
-  [0.0, 0.054, 0.052, 0.056, 0, 0.003],
-  [-0.05, 0.064, 0.056, 0.062],
-], { sub: 4 });
-
-// An egg: full at the crown and back, narrowing forward to the chin.
-const headGeo = () => {
-  const rings = [];
-  for (let i = 0; i <= 18; i++) {
-    const a = (0.015 + 0.97 * i / 18) * Math.PI, y = Math.cos(a), r = Math.sin(a) ** 0.92 * (1 + 0.16 * y), jaw = Math.max(0, -y);
-    rings.push([0.092 + 0.122 * y, 0.077 * r, 0.087 * r, 0.104 * r * (1 - 0.12 * jaw), 0, 0.014 + 0.03 * jaw * jaw]);
-  }
-  const g = loft(rings, { seg: 112, sub: 3, caps: [0.05, 0.05] }), p = g.attributes.position;
-  const bump = (d, w) => Math.exp(-(d * d) / (w * w));
-  // A hint of brow, eye hollows and nose, so it is always clear which way the figure faces.
-  for (let i = 0; i < p.count; i++) {
-    const x = p.getX(i), y = p.getY(i), z = p.getZ(i);
-    if (z < 0.03) continue;
-    const nose = T.MathUtils.smoothstep(0.132 - y, 0, 0.066) * T.MathUtils.smoothstep(y, -0.03, 0.08);
-    const eyes = bump(Math.abs(x) - 0.032, 0.022) * bump(y - 0.1, 0.02);
-    p.setZ(i, z + 0.013 * nose * bump(x, 0.016) - 0.005 * eyes);
-  }
-  g.computeVertexNormals();
-  return g;
+  GRIP: [0.036, -0.092],
 };
 
-// s: +1 for the left side, -1 for the right. The front of a limb is +z.
-const upperArmGeo = (s) => loft([
-  [0.0, 0.053, 0.058, 0.056],
-  [-0.045, 0.057, 0.06, 0.057, 0.005 * s],
-  [-0.095, 0.052, 0.053, 0.051, 0.005 * s, 0.001],
-  [-0.15, 0.043, 0.05, 0.046, 0, 0.004],
-  [-0.2, 0.039, 0.045, 0.043, 0, 0.003],
-  [-0.245, 0.036, 0.036, 0.037],
-  [-UPPER, 0.037, 0.034, 0.036],
-]);
-const foreArmGeo = () => loft([
-  [0.0, 0.036, 0.034, 0.036],
-  [-0.045, 0.042, 0.039, 0.037],
-  [-0.09, 0.041, 0.037, 0.035],
-  [-0.15, 0.033, 0.031, 0.03],
-  [-0.21, 0.026, 0.024, 0.024],
-  [-FORE, 0.024, 0.023, 0.023],
-]);
-const thighRings = (s) => [
-  [0.0, 0.085, 0.082, 0.09, -0.006 * s],
-  [-0.07, 0.088, 0.087, 0.088, -0.007 * s],
-  [-0.17, 0.073, 0.081, 0.076, 0.002 * s, 0.003],
-  [-0.28, 0.06, 0.066, 0.06, 0, 0.003],
-  [-0.37, 0.05, 0.051, 0.05],
-  [-THIGH, 0.049, 0.05, 0.047, 0, 0.002],
-];
+const rotation = new T.Matrix4();
+// The turn that points a part's -y along dir, with its +z toward front.
+export function aimed(dir, front, out = new T.Quaternion()) {
+  const y = dir.clone().normalize().negate();
+  const z = front.clone().addScaledVector(y, -front.dot(y)).normalize();
+  return out.setFromRotationMatrix(rotation.makeBasis(y.clone().cross(z), y, z));
+}
 
-// How far a point is from a ring shape, measured sideways. Negative inside.
-function field(rings, cx) {
-  const rows = outline(rings);
-  return (x, y, z) => {
-    let lo = 0, hi = rows.length - 1;
-    if (y > rows[0][0] || y < rows[hi][0]) return 0.05 + Math.max(y - rows[0][0], rows[hi][0] - y);
-    while (hi - lo > 1) { const m = (lo + hi) >> 1; if (rows[m][0] >= y) lo = m; else hi = m; }
-    const A = rows[lo], B = rows[hi], t = (A[0] - y) / (A[0] - B[0] || 1), at = (i) => A[i] + (B[i] - A[i]) * t;
-    const px = x - cx - at(4), pz = z - at(5), e = at(6);
-    const rho = (Math.abs(px / at(1)) ** e + Math.abs(pz / at(pz > 0 ? 2 : 3)) ** e) ** (1 / e);
-    const len = Math.hypot(px, pz);
-    return rho < 1e-6 ? -at(1) : len - len / rho;
+/* ---------- file ---------- */
+
+export function parse(buffer) {
+  const size = new DataView(buffer).getUint32(0, true);
+  const head = JSON.parse(new TextDecoder().decode(new Uint8Array(buffer, 4, size))), n = head.vertices;
+  let at = 4 + size;
+  const take = (Type, count) => { const a = new Type(buffer, at, count); at += a.byteLength; return a; };
+  const floats = (a, k) => Float32Array.from(a, (v) => v * k);
+  return {
+    ...head,
+    position: floats(take(Int16Array, n * 3), head.scale / 32767), normal: floats(take(Int16Array, n * 3), 1 / 32767), arm: take(Int16Array, n),
+    index: take(Uint16Array, head.indices), bone: take(Uint8Array, n * 4), weight: take(Uint8Array, n * 4),
   };
 }
 
-// Torso and thighs as one continuous skin: the shapes are melted together, then turned into a mesh (surface nets).
-function trunkGeo() {
-  const melt = (a, b, k) => { const h = Math.max(k - Math.abs(a - b), 0) / k; return Math.min(a, b) - h * h * k / 4; };
-  const torso = field(TORSO, 0), left = field(thighRings(1), HIP[0]), right = field(thighRings(-1), -HIP[0]);
-  const f = (x, y, z) => melt(torso(x, y, z), melt(left(x, y, z), right(x, y, z), 0.012), 0.05);
-  const step = 0.0078, lo = [-0.215, -0.49, -0.135], n = [56, 148, 36];
-  const at = (i, j, k) => i + n[0] * (j + n[1] * k), value = new Float32Array(n[0] * n[1] * n[2]);
-  for (let k = 0; k < n[2]; k++) for (let j = 0; j < n[1]; j++) for (let i = 0; i < n[0]; i++) value[at(i, j, k)] = f(lo[0] + i * step, lo[1] + j * step, lo[2] + k * step);
-
-  // One vertex in every cell the surface passes through, at the middle of its edge crossings.
-  const cell = new Int32Array(value.length).fill(-1), pos = [], nor = [], idx = [];
-  const corners = [0, 1, 2, 3, 4, 5, 6, 7].map((c) => [c & 1, (c >> 1) & 1, c >> 2]);
-  const edges = corners.flatMap((c, i) => [1, 2, 4].filter((bit) => !(i & bit)).map((bit) => [i, i | bit]));
-  for (let k = 0; k < n[2] - 1; k++) for (let j = 0; j < n[1] - 1; j++) for (let i = 0; i < n[0] - 1; i++) {
-    const v = corners.map(([a, b, c]) => value[at(i + a, j + b, k + c)]);
-    if (v.every((x) => x > 0) || v.every((x) => x <= 0)) continue;
-    const p = [0, 0, 0];
-    let hits = 0;
-    for (const [a, b] of edges) {
-      if ((v[a] > 0) === (v[b] > 0)) continue;
-      const t = v[a] / (v[a] - v[b]);
-      for (let q = 0; q < 3; q++) p[q] += corners[a][q] + (corners[b][q] - corners[a][q]) * t;
-      hits++;
-    }
-    const [x, y, z] = [i, j, k].map((g, q) => lo[q] + (g + p[q] / hits) * step), h = 0.004;
-    const g = new T.Vector3(f(x + h, y, z) - f(x - h, y, z), f(x, y + h, z) - f(x, y - h, z), f(x, y, z + h) - f(x, y, z - h)).normalize();
-    cell[at(i, j, k)] = pos.length / 3;
-    pos.push(x, y, z);
-    nor.push(g.x, g.y, g.z);
-  }
-  // One square for every grid edge that crosses the surface.
-  const size = [1, n[0], n[0] * n[1]];
-  for (let k = 1; k < n[2] - 1; k++) for (let j = 1; j < n[1] - 1; j++) for (let i = 1; i < n[0] - 1; i++) {
-    const a = at(i, j, k);
-    for (let q = 0; q < 3; q++) {
-      const inside = value[a] <= 0;
-      if (inside === (value[a + size[q]] <= 0)) continue;
-      const u = size[(q + 1) % 3], w = size[(q + 2) % 3], s = [cell[a - u - w], cell[a - w], cell[a], cell[a - u]];
-      if (!inside) s.reverse();
-      idx.push(s[0], s[1], s[2], s[0], s[2], s[3]);
-    }
-  }
-  const g = new T.BufferGeometry();
-  g.setAttribute('position', new T.Float32BufferAttribute(pos, 3));
-  g.setAttribute('normal', new T.Float32BufferAttribute(nor, 3));
-  g.setIndex(idx);
-
-  // Bones: 0 pelvis, 1 chest, 2 left thigh, 3 right thigh.
-  const bone = [], weight = [], ramp = T.MathUtils.smoothstep;
-  for (let i = 0; i < pos.length; i += 3) {
-    const chest = ramp(pos[i + 1], 0.04, 0.3), thigh = 1 - ramp(pos[i + 1], -0.1, 0.06), side = ramp(pos[i], -0.012, 0.012);
-    bone.push(0, 1, 2, 3);
-    weight.push((1 - chest) * (1 - thigh), chest, thigh * side * (1 - chest), thigh * (1 - side) * (1 - chest));
-  }
-  g.setAttribute('skinIndex', new T.Uint16BufferAttribute(bone, 4));
-  g.setAttribute('skinWeight', new T.Float32BufferAttribute(weight, 4));
-  return g;
+async function load() {
+  const r = await fetch('body.bin', { signal: AbortSignal.timeout(30000) });
+  if (!r.ok) throw new Error(`body.bin: ${r.status}`);
+  return parse(await r.arrayBuffer());
 }
-const shinGeo = (s) => loft([
-  [0.0, 0.047, 0.048, 0.046, 0, 0.002],
-  [-0.05, 0.046, 0.042, 0.048],
-  [-0.12, 0.051, 0.039, 0.062, 0.002 * s],
-  [-0.19, 0.047, 0.036, 0.057],
-  [-0.28, 0.035, 0.03, 0.039],
-  [-0.36, 0.028, 0.027, 0.031],
-  [-SHIN, 0.03, 0.03, 0.033],
-]);
-// Lofted heel to toe, then laid along +z with the sole at y -0.07.
-const footGeo = (s) => loft([
-  [-0.045, 0.026, 0.024, 0.034, 0, 0, 2.5],
-  [-0.015, 0.033, 0.025, 0.052, 0, 0, 2.5],
-  [0.03, 0.034, 0.025, 0.054, 0, 0, 2.4],
-  [0.08, 0.04, 0.025, 0.032, 0.002 * s, 0, 2.5],
-  [0.13, 0.045, 0.025, 0.013, 0.001 * s, 0, 2.5],
-  [0.17, 0.038, 0.024, 0.004, -0.004 * s, 0, 2.5],
-], { caps: [0.9, 0.9] }).rotateX(Math.PI / 2).translate(0, -0.045, 0);
 
-// Hand frame: fingers along -y, thumb side +z, palm facing -x on the left hand and +x on the right.
-const handGeos = (s) => ({
-  palm: loft([
-    [0.0, 0.021, 0.023, 0.023],
-    [-0.03, 0.02, 0.034, 0.032, 0, 0, 2.4],
-    [-0.065, 0.017, 0.041, 0.038, 0, 0, 2.6],
-    [-0.092, 0.014, 0.04, 0.037, 0, 0, 2.7],
-  ], { sub: 4 }),
-  fingers: loft([
-    [0.0, 0.014, 0.04, 0.037, 0, 0, 2.7],
-    [-0.035, 0.013, 0.038, 0.034, -0.003 * s, 0, 2.6],
-    [-0.065, 0.011, 0.031, 0.026, -0.008 * s, 0.002, 2.4],
-    [-0.082, 0.009, 0.02, 0.016, -0.011 * s, 0.003, 2.2],
-  ], { sub: 4 }),
-  thumb: loft([[0.01, 0.013, 0.015, 0.015], [-0.03, 0.0125, 0.0135, 0.0135], [-0.055, 0.01, 0.011, 0.011]], { seg: 20, sub: 4 }),
-  fist: loft([
-    [0.0, 0.021, 0.023, 0.023],
-    [-0.028, 0.024, 0.033, 0.033, -0.003 * s, 0, 2.4],
-    [-0.056, 0.032, 0.041, 0.041, -0.01 * s, 0, 2.8],
-    [-0.082, 0.031, 0.041, 0.04, -0.012 * s, 0, 2.9],
-  ], { sub: 4, caps: [1, 0.55] }),
-});
+/* ---------- material ---------- */
 
-// Shared by every part. Pain spreads from the front of the left shoulder, measured in world space
-// so it stays smooth across parts.
+// Shared by the body's materials. Pain spreads from the front of the left shoulder, measured in world space.
 export const tint = { uPain: { value: 0 }, uPainAt: { value: new T.Vector3() } };
 
-function tinted(color, strength) {
-  const m = new T.MeshStandardMaterial({ color, roughness: 0.78 });
+// Each bone is a turn and a move packed as a dual quaternion, so joints keep their volume when they bend or twist.
+const skinning = (bones) => `#include <common>
+attribute vec4 aBone; attribute vec4 aWeight;
+uniform vec4 uBones[${bones * 2}]; uniform float uBreath; uniform vec2 uRaised;
+vec4 turnOf, moveOf;
+void blend() {
+  turnOf = moveOf = vec4(0.0);
+  vec4 first = uBones[int(aBone.x) * 2];
+  for (int i = 0; i < 4; i++) {
+    int b = int(aBone[i]) * 2;
+    float w = dot(uBones[b], first) < 0.0 ? -aWeight[i] : aWeight[i];
+    turnOf += uBones[b] * w;
+    moveOf += uBones[b + 1] * w;
+  }
+  float size = length(turnOf);
+  turnOf /= size; moveOf /= size;
+}
+// The ribs (bone 1) swell a little.
+float breathing() { return uBreath * max(0.0, normal.z) * dot(aWeight, vec4(equal(aBone, vec4(1.0)))); }
+// A raised arm would bulge at the armpit, so the skin there is drawn up toward the joint. uRaised: left, right, 0 to 1.
+vec3 armpit(vec3 v) {
+  vec3 d = vec3(abs(v.x), v.yz) - vec3(0.19, 1.365, -0.085);
+  return v + vec3(0.0, 0.03, 0.0) * (v.x > 0.0 ? uRaised.x : uRaised.y) * exp(-dot(d, d) / 0.0012);
+}
+vec3 turned(vec3 v) { return v + 2.0 * cross(turnOf.xyz, cross(turnOf.xyz, v) + turnOf.w * v); }
+vec3 moved(vec3 v) { return turned(v) + 2.0 * (turnOf.w * moveOf.xyz - moveOf.w * turnOf.xyz + cross(turnOf.xyz, moveOf.xyz)); }
+`;
+const PLACE = '#include <begin_vertex>\nblend();\ntransformed = moved(armpit(transformed + normal * breathing()));';
+
+function surface(uniforms, bones, color, isSkin) {
+  const m = new T.MeshStandardMaterial({ color, roughness: isSkin ? 0.62 : 0.85 });
   m.onBeforeCompile = (sh) => {
-    Object.assign(sh.uniforms, tint, { uStrength: { value: strength } });
+    Object.assign(sh.uniforms, tint, uniforms);
     sh.vertexShader = sh.vertexShader
-      .replace('#include <common>', '#include <common>\nvarying vec3 vAt;')
-      .replace('#include <project_vertex>', '#include <project_vertex>\nvAt = (modelMatrix * vec4(transformed, 1.0)).xyz;');
+      .replace('#include <common>', `${skinning(bones)}${isSkin ? 'attribute float aArm; varying float vArm; varying vec3 vAt;' : ''}`)
+      .replace('#include <beginnormal_vertex>', '#include <beginnormal_vertex>\nblend();\nobjectNormal = turned(objectNormal);')
+      .replace('#include <begin_vertex>', isSkin ? `${PLACE}\nvArm = aArm;\nvAt = transformed;` : PLACE);
+    if (!isSkin) return;
+    // The left arm is yellow up to a clean line around the shoulder: where aArm crosses zero, found per pixel.
+    // Part of the yellow ignores the light, so it stays yellow in shadow.
     sh.fragmentShader = sh.fragmentShader
-      .replace('#include <common>', '#include <common>\nvarying vec3 vAt; uniform vec3 uPainAt; uniform float uPain, uStrength;')
+      .replace('#include <common>', '#include <common>\nvarying float vArm; varying vec3 vAt; uniform vec3 uPainAt; uniform float uPain;')
       .replace('#include <color_fragment>', `#include <color_fragment>
-        float near = uStrength * (1.0 - smoothstep(0.03, 0.10 + 0.10 * uPain, distance(vAt, uPainAt)));
-        diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.80, 0.045, 0.06), near * min(1.0, uPain * 1.5));`)
+        float soft = max(fwidth(vArm), 1e-5), arm = smoothstep(-soft, soft, vArm);
+        float sore = min(1.0, uPain * 1.5) * mix(0.45, 1.0, arm) * (1.0 - smoothstep(0.03, 0.10 + 0.10 * uPain, distance(vAt, uPainAt)));
+        vec3 bright = mix(vec3(0.76, 0.87, 0.07), vec3(0.80, 0.045, 0.06), sore);
+        diffuseColor.rgb = mix(mix(diffuseColor.rgb, vec3(0.80, 0.045, 0.06), sore), bright * 0.72, arm);`)
       .replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>
-        totalEmissiveRadiance += vec3(0.22, 0.01, 0.015) * near * min(1.0, uPain * 1.5);`);
+        totalEmissiveRadiance += mix(vec3(0.22, 0.01, 0.015) * sore, bright * 0.36, arm);`);
   };
-  m.customProgramCacheKey = () => 'tinted';
+  m.customProgramCacheKey = () => (isSkin ? 'skin' : 'cloth');
   return m;
 }
 
-export function buildBody() {
-  const body = new T.Group(), clay = tinted(0xc3cacf, 0.35), yellow = tinted(0xdcec14, 1);
-  const prep = (m) => {
-    m.castShadow = m.receiveShadow = true;
-    // Parts move without their bounds being updated, so never cull them.
-    m.frustumCulled = false;
-    return m;
-  };
-  const add = (geo, mat, parent = body) => {
-    const m = prep(new T.Mesh(geo, mat));
-    parent.add(m);
-    return m;
-  };
+/* ---------- body ---------- */
 
-  // One trunk that bends at the waist and hips.
-  const pelvis = new T.Bone(), chest = new T.Bone(), thighL = new T.Bone(), thighR = new T.Bone();
-  chest.position.y = WAIST;
-  thighL.position.x = HIP[0];
-  thighR.position.x = -HIP[0];
+const X = new T.Vector3(1, 0, 0), Z = new T.Vector3(0, 0, 1), DOWN = new T.Vector3(0, -1, 0);
+const vec = (a) => new T.Vector3(...a);
+
+// Degrees at the knuckle and middle joint, per finger from index to little, and how the thumb lies.
+// Thumb directions are in the left hand's frame: fingers along -y, thumb side +z, palm facing -x.
+const GRIP_HAND = { a: [66, 60, 50, 38], b: [74, 70, 68, 66], spread: 0.25, thumb: [[-0.85, -0.45, 0.05], [-0.3, -0.7, -0.6]] };
+const openHand = (curl) => ({
+  a: [0, 1, 2, 3].map((i) => 10 + curl * (0.6 + 0.12 * i)), b: [0, 1, 2, 3].map((i) => 4 + curl * (1.3 + 0.1 * i)), spread: 1,
+  // A flat hand lifts its thumb level with the palm.
+  thumb: [[-0.12, -0.62, 0.78], [-0.08, -0.86, 0.5]].map((v) => [v[0] - Math.min(0.5, curl * 0.018), v[1], v[2]]),
+});
+
+// onReady runs once, with false if the body could not be loaded.
+export function buildBody(onReady, data = null) {
+  const body = new T.Group(), part = () => { const o = new T.Object3D(); body.add(o); return o; };
+  // The trunk is a chain. Limb parts are placed in the world by the solver.
+  const pelvis = part(), chest = new T.Object3D(), neck = new T.Object3D(), head = new T.Object3D();
   pelvis.add(chest);
-  body.add(thighL, thighR);
-  const torso = prep(new T.SkinnedMesh(trunkGeo(), clay));
-  torso.add(pelvis);
-  body.add(torso);
-  body.updateMatrixWorld(true);
-  torso.bind(new T.Skeleton([pelvis, chest, thighL, thighR]));
-
-  const neck = new T.Group(), head = new T.Group();
-  neck.position.set(0, 0.59 - WAIST, -0.006);
-  head.position.set(0, 0.062, 0.004);
   chest.add(neck);
   neck.add(head);
-  add(neckGeo(), clay, neck);
-  add(headGeo(), clay, head);
+  const arm = (s) => ({ s, clav: part(), swing: part(), upper: part(), fore: part(), turn: part(), hand: part(), fingers: [] });
+  const leg = (s) => ({ s, upper: part(), fore: part(), foot: part() });
+  const B = { body, pelvis, chest, neck, head, armL: arm(1), armR: arm(-1), legL: leg(1), legR: leg(-1), ready: false, breath: { value: 0 }, raised: { value: new T.Vector2() } };
+  let posed = [], uniforms = null;
 
-  const arm = (s) => {
-    const mat = s > 0 ? yellow : clay, geos = handGeos(s);
-    const hand = new T.Group(), open = new T.Group(), fist = new T.Group(), knuckle = new T.Group();
-    body.add(hand);
-    hand.add(open, fist);
-    add(geos.palm, mat, open);
-    knuckle.position.y = -0.09;
-    open.add(knuckle);
-    add(geos.fingers, mat, knuckle);
-    const thumb = add(geos.thumb, mat, open);
-    thumb.position.set(-0.006 * s, -0.03, 0.026);
-    thumb.rotation.set(-0.62, 0, -0.25 * s);
-    add(geos.fist, mat, fist);
-    const wrapped = add(geos.thumb, mat, fist);
-    wrapped.position.set(-0.026 * s, -0.036, 0.036);
-    wrapped.rotation.set(0.5, 0, -0.75 * s);
-    return { s, upper: add(upperArmGeo(s), mat), fore: add(foreArmGeo(), mat), hand, open, fist, knuckle };
+  function dress(d) {
+    const rest = Object.fromEntries(d.bones.map((b) => [b.name, b]));
+    const objects = { pelvis, chest, neck, head };
+    const turn = new Map();
+    for (const b of d.bones) turn.set(b.name, ['pelvis', 'chest', 'neck', 'head'].includes(b.name) ? new T.Quaternion() : aimed(vec(b.dir), vec(b.front)));
+    chest.position.copy(vec(rest.chest.at).sub(vec(rest.pelvis.at)));
+    neck.position.copy(vec(rest.neck.at).sub(vec(rest.chest.at)));
+    head.position.copy(vec(rest.head.at).sub(vec(rest.neck.at)));
+    for (const [side, A, L] of [['L', B.armL, B.legL], ['R', B.armR, B.legR]]) {
+      for (const k of ['clav', 'swing', 'upper', 'fore', 'turn', 'hand']) objects[k + side] = A[k];
+      objects[`thigh${side}`] = L.upper;
+      objects[`shin${side}`] = L.fore;
+      objects[`foot${side}`] = L.foot;
+      // Rest directions, as seen from the chest.
+      A.restUpper = vec(rest[`swing${side}`].dir);
+      A.restTurn = turn.get(`swing${side}`);
+      A.clavAt = vec(rest[`clav${side}`].at).sub(vec(rest.chest.at));
+      A.clavLine = vec(rest[`swing${side}`].at).sub(vec(rest[`clav${side}`].at));
+      A.clavTurn = turn.get(`clav${side}`);
+      const inHand = turn.get(`hand${side}`).clone().invert(), wrist = vec(rest[`hand${side}`].at);
+      A.fingers = ['f0', 'f1', 'f2', 'f3', 't'].map((f) => {
+        const [a, b] = ['a', 'b'].map((k) => rest[f + k + side]), dirs = [a, b].map((x) => vec(x.dir).applyQuaternion(inHand));
+        const F = { thumb: f === 't', a: part(), b: part(), dirs, base: vec(a.at).sub(wrist).applyQuaternion(inHand), length: vec(a.at).distanceTo(vec(b.at)) };
+        objects[`${f}a${side}`] = F.a;
+        objects[`${f}b${side}`] = F.b;
+        if (F.thumb) F.turns = ['a', 'b'].map((k) => inHand.clone().multiply(turn.get(`t${k}${side}`)));
+        else {
+          // The finger's spread stays, its bend is set by the pose.
+          F.spread = Math.atan2(-dirs[0].z, -dirs[0].y);
+          [a, b].forEach((x, i) => {
+            const flat = dirs[i].clone().applyAxisAngle(X, -F.spread), bend = Math.atan2(-A.s * flat.x, -flat.y);
+            turn.set(x.name, turn.get(`hand${side}`).clone().multiply(new T.Quaternion().setFromAxisAngle(X, F.spread)).multiply(new T.Quaternion().setFromAxisAngle(Z, -A.s * bend)));
+          });
+        }
+        return F;
+      });
+    }
+    posed = d.bones.map((b) => ({ o: objects[b.name], at: vec(b.at), back: turn.get(b.name).clone().invert() }));
+    uniforms = { uBones: { value: posed.flatMap(() => [new T.Vector4(), new T.Vector4()]) }, uBreath: B.breath, uRaised: B.raised };
+
+    const g = new T.BufferGeometry();
+    g.setAttribute('position', new T.BufferAttribute(d.position, 3));
+    g.setAttribute('normal', new T.BufferAttribute(d.normal, 3));
+    g.setAttribute('aBone', new T.BufferAttribute(d.bone, 4));
+    g.setAttribute('aWeight', new T.BufferAttribute(d.weight, 4, true));
+    g.setAttribute('aArm', new T.BufferAttribute(d.arm, 1, true));
+    g.setIndex(new T.BufferAttribute(d.index, 1));
+    g.addGroup(0, d.skin, 0);
+    g.addGroup(d.skin, d.indices - d.skin, 1);
+    const n = posed.length, linear = (...c) => new T.Color().setRGB(...c, T.LinearSRGBColorSpace);
+    const mesh = new T.Mesh(g, [surface(uniforms, n, linear(0.50, 0.54, 0.56), true), surface(uniforms, n, linear(0.066, 0.082, 0.096), false)]);
+    mesh.customDepthMaterial = new T.MeshDepthMaterial();
+    mesh.customDepthMaterial.onBeforeCompile = (sh) => {
+      Object.assign(sh.uniforms, uniforms);
+      sh.vertexShader = sh.vertexShader.replace('#include <common>', skinning(n)).replace('#include <begin_vertex>', PLACE);
+    };
+    mesh.castShadow = mesh.receiveShadow = true;
+    // The skin moves without its bounds being updated, so never cull it.
+    mesh.frustumCulled = false;
+    body.add(mesh);
+    B.data = d;
+    B.ready = true;
+  }
+
+  // Place the fingers on the hand. grip: closed around a handle. curl: degrees, 0 = flat.
+  B.poseHand = (A, grip, curl) => {
+    const H = grip ? GRIP_HAND : openHand(curl), q = A.hand.quaternion;
+    A.fingers.forEach((F, i) => {
+      F.a.position.copy(F.base).applyQuaternion(q).add(A.hand.position);
+      if (F.thumb) {
+        [F.a, F.b].forEach((o, k) => o.quaternion.copy(q).multiply(new T.Quaternion().setFromUnitVectors(F.dirs[k], vec(H.thumb[k]).setX(H.thumb[k][0] * A.s).normalize())).multiply(F.turns[k]));
+        F.b.position.copy(vec(H.thumb[0]).setX(H.thumb[0][0] * A.s).normalize().multiplyScalar(F.length)).applyQuaternion(q).add(F.a.position);
+        return;
+      }
+      const side = new T.Quaternion().copy(q).multiply(new T.Quaternion().setFromAxisAngle(X, F.spread * H.spread));
+      const bend = (o, deg) => o.quaternion.copy(side).multiply(new T.Quaternion().setFromAxisAngle(Z, -A.s * deg * Math.PI / 180));
+      bend(F.a, H.a[i]);
+      bend(F.b, H.a[i] + H.b[i]);
+      F.b.position.copy(DOWN).applyQuaternion(F.a.quaternion).multiplyScalar(F.length).add(F.a.position);
+    });
   };
-  const leg = (s) => ({ s, upper: s > 0 ? thighL : thighR, fore: add(shinGeo(s), clay), foot: add(footGeo(s), clay) });
-  return { body, torso, pelvis, chest, neck, head, armL: arm(1), armR: arm(-1), legL: leg(1), legR: leg(-1) };
+
+  // Send the pose to the skin.
+  const q = new T.Quaternion(), p = new T.Vector3(), r = new T.Vector3(), one = new T.Vector3();
+  B.update = () => {
+    if (!B.ready) return;
+    body.updateMatrixWorld(true);
+    posed.forEach(({ o, at, back }, i) => {
+      o.matrixWorld.decompose(p, q, one);
+      q.multiply(back);
+      p.sub(r.copy(at).applyQuaternion(q));
+      uniforms.uBones.value[i * 2].copy(q);
+      uniforms.uBones.value[i * 2 + 1].set(
+        0.5 * (p.x * q.w + p.y * q.z - p.z * q.y), 0.5 * (-p.x * q.z + p.y * q.w + p.z * q.x),
+        0.5 * (p.x * q.y - p.y * q.x + p.z * q.w), -0.5 * (p.x * q.x + p.y * q.y + p.z * q.z));
+    });
+  };
+
+  // Where one point of the skin is now. Same sum as the shader, without breath and armpit, for the checks on the contact sheet.
+  B.vertex = (i, out = new T.Vector3()) => {
+    const { bone, weight, position } = B.data, U = uniforms.uBones.value, t = new T.Vector4(0, 0, 0, 0), m = t.clone(), first = U[bone[i * 4] * 2];
+    for (let k = 0; k < 4; k++) {
+      const b = bone[i * 4 + k] * 2, w = weight[i * 4 + k] / 255 * (U[b].dot(first) < 0 ? -1 : 1);
+      t.addScaledVector(U[b], w);
+      m.addScaledVector(U[b + 1], w);
+    }
+    const size = t.length(), tv = new T.Vector3(t.x, t.y, t.z).divideScalar(size), mv = new T.Vector3(m.x, m.y, m.z).divideScalar(size), tw = t.w / size, mw = m.w / size;
+    out.fromArray(position, i * 3).applyQuaternion(q.set(tv.x, tv.y, tv.z, tw));
+    return out.addScaledVector(mv, 2 * tw).addScaledVector(tv, -2 * mw).addScaledVector(tv.clone().cross(mv), 2);
+  };
+
+  if (data) dress(data);
+  else load().then((d) => { dress(d); onReady(true); }).catch((e) => { console.warn(e); onReady(false); });
+  return B;
 }

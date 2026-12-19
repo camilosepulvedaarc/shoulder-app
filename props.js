@@ -84,9 +84,9 @@ const plate = (r, len, z) => {
 };
 const handle = (len, z = 0) => mesh(new T.CylinderGeometry(0.013, 0.013, len, 16).rotateX(Math.PI / 2), metalMat, [0, 0, z]);
 export const HELD = {
-  dumbbell: () => group(handle(0.14), plate(0.048, 0.055, 0.052), plate(0.048, 0.055, -0.107)),
-  light: () => group(handle(0.13), plate(0.034, 0.038, 0.05), plate(0.034, 0.038, -0.088)),
-  hammer: () => group(handle(0.2, 0.06), plate(0.046, 0.05, 0.125), plate(0.046, 0.05, -0.095)),
+  dumbbell: () => group(handle(0.15), plate(0.048, 0.055, 0.068), plate(0.048, 0.055, -0.121)),
+  light: () => group(handle(0.15), plate(0.034, 0.038, 0.066), plate(0.034, 0.038, -0.104)),
+  hammer: () => group(handle(0.22, 0.04), plate(0.046, 0.05, 0.13), plate(0.046, 0.05, -0.114)),
 };
 
 // Flat arrow in the accent color. flat: degrees, lies horizontal and points that way (0 = +x).

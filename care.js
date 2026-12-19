@@ -49,6 +49,7 @@ export function showCare(app, nav, open) {
         ${row('save', 'Save a backup')}${row('load', 'Load a backup')}${row('reset', 'Start over')}
       </ul>
       <p class="small soft">Everything stays on this phone. Version ${version()}</p>
+      <p class="small soft">3D figure made with <a href="https://www.tripo3d.ai">Tripo AI</a>, then edited (CC BY 4.0).</p>
       <input type="file" accept="application/json,.json" aria-label="Backup file" hidden>
     </section>`, {
     flags: nav.flags,
